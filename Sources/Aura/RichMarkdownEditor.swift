@@ -183,7 +183,6 @@ struct RichMarkdownEditor: NSViewRepresentable {
             ], range: fullRange)
 
             styleHeadings(in: storage, fontSize: fontSize)
-            styleBlankSeparatorLines(in: storage)
             stylePattern(#"(?m)^\s*(>)[ \t]+.*$"#, in: storage) { match in
                 [.foregroundColor: NSColor.secondaryLabelColor,
                  .font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)]
@@ -208,6 +207,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             installTablePreviews(in: textView)
             installCodePreviews(in: textView)
             installDecorations(in: textView)
+            textView.needsDisplay = true
             textView.window?.invalidateCursorRects(for: textView)
         }
 
@@ -846,49 +846,6 @@ struct RichMarkdownEditor: NSViewRepresentable {
             }
         }
 
-        private func styleBlankSeparatorLines(in storage: NSTextStorage) {
-            guard let blankLineRegex = try? NSRegularExpression(
-                pattern: #"(?m)^([ \t]*\r?\n)"#
-            ), let codeBlockRegex = try? NSRegularExpression(
-                pattern: #"(?ms)^[ \t]{0,3}```[^\n]*\n.*?^[ \t]{0,3}```[ \t]*$"#
-            ) else { return }
-
-            let fullRange = NSRange(location: 0, length: storage.length)
-            let selectionLocation = textView?.selectedRange().location
-            let codeBlockRanges = codeBlockRegex.matches(
-                in: storage.string,
-                range: fullRange
-            ).map(\.range)
-            var previousBlankLineEnd: Int?
-            for match in blankLineRegex.matches(in: storage.string, range: fullRange) {
-                let blankLineRange = match.range(at: 1)
-                let continuesBlankLineRun = previousBlankLineEnd == blankLineRange.location
-                previousBlankLineEnd = NSMaxRange(blankLineRange)
-                if continuesBlankLineRun {
-                    continue
-                }
-                if let selectionLocation,
-                   selectionLocation >= blankLineRange.location,
-                   selectionLocation <= NSMaxRange(blankLineRange) {
-                    continue
-                }
-                if codeBlockRanges.contains(where: {
-                    NSIntersectionRange($0, blankLineRange).length > 0
-                }) {
-                    continue
-                }
-
-                let collapsedParagraph = NSMutableParagraphStyle()
-                collapsedParagraph.minimumLineHeight = 1
-                collapsedParagraph.maximumLineHeight = 1
-                storage.addAttributes([
-                    .font: NSFont.systemFont(ofSize: 0.1),
-                    .foregroundColor: NSColor.clear,
-                    .paragraphStyle: collapsedParagraph
-                ], range: blankLineRange)
-            }
-        }
-
         private func stylePattern(
             _ pattern: String,
             in storage: NSTextStorage,
@@ -1180,6 +1137,7 @@ private final class CenteredTextView: NSTextView {
             width: max(pageContentInset, (newSize.width - maximumContentWidth) / 2),
             height: pageVerticalMargin + pageContentInset
         )
+        needsDisplay = true
         window?.invalidateCursorRects(for: self)
     }
 
@@ -1225,14 +1183,13 @@ private final class CenteredTextView: NSTextView {
         }
 
         isCanvasFocused = false
-        guard let character = character(at: point) else {
-            focusCanvas()
-            return
-        }
-        if event.clickCount == 2,
+        let character = character(at: point)
+        if let character,
+           event.clickCount == 2,
            bulletSourceRanges.contains(where: { NSLocationInRange(character, $0) }) {
             onBulletDoubleClick?(character)
-        } else if event.clickCount == 2,
+        } else if let character,
+                  event.clickCount == 2,
                   headingSourceRanges.contains(where: { NSLocationInRange(character, $0) }) {
             onHeadingDoubleClick?(character)
         } else {

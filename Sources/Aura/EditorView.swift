@@ -16,6 +16,16 @@ struct EditorView: View {
                         Spacer()
 
                         Button {
+                            cleanUpNewlines()
+                        } label: {
+                            Label("Clean Up Newlines", systemImage: "text.badge.checkmark")
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(isToolbarHovered ? 1 : 0)
+                        .allowsHitTesting(isToolbarHovered)
+                        .help("Remove blank lines outside code blocks")
+
+                        Button {
                             copyMarkdown()
                         } label: {
                             Label(
@@ -108,5 +118,39 @@ struct EditorView: View {
             try? await Task.sleep(for: .seconds(1.5))
             didCopyMarkdown = false
         }
+    }
+
+    private func cleanUpNewlines() {
+        let normalizedLineEndings = document.text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalizedLineEndings.split(
+            separator: "\n",
+            omittingEmptySubsequences: false
+        )
+        var output: [Substring] = []
+        var fenceMarker: String?
+
+        for line in lines {
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+            let marker = trimmed.hasPrefix("```") ? "```" : trimmed.hasPrefix("~~~") ? "~~~" : nil
+
+            if let activeFenceMarker = fenceMarker {
+                output.append(line)
+                if marker == activeFenceMarker {
+                    fenceMarker = nil
+                }
+                continue
+            }
+
+            if let marker {
+                fenceMarker = marker
+                output.append(line)
+            } else if !trimmed.isEmpty {
+                output.append(line)
+            }
+        }
+
+        document.text = output.joined(separator: "\n")
     }
 }
