@@ -48,6 +48,9 @@ struct RichMarkdownEditor: NSViewRepresentable {
         textView.onHeadingDoubleClick = { [weak coordinator = context.coordinator] location in
             coordinator?.enterHeadingEditMode(at: location)
         }
+        textView.onSmallTextDoubleClick = { [weak coordinator = context.coordinator] location in
+            coordinator?.enterSmallTextEditMode(at: location)
+        }
         textView.onEditorClick = { [weak coordinator = context.coordinator] location in
             coordinator?.handleEditorClick(at: location)
         }
@@ -82,6 +85,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         private var pendingDecorations: [PendingDecoration] = []
         private var editingBulletLocation: Int?
         private var editingHeadingLocation: Int?
+        private var editingSmallTextLocation: Int?
 
         init(text: Binding<String>) {
             _text = text
@@ -100,12 +104,21 @@ struct RichMarkdownEditor: NSViewRepresentable {
         func enterBulletEditMode(at location: Int) {
             editingBulletLocation = location
             editingHeadingLocation = nil
+            editingSmallTextLocation = nil
             applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
         }
 
         func enterHeadingEditMode(at location: Int) {
             editingBulletLocation = nil
             editingHeadingLocation = location
+            editingSmallTextLocation = nil
+            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+        }
+
+        func enterSmallTextEditMode(at location: Int) {
+            editingBulletLocation = nil
+            editingHeadingLocation = nil
+            editingSmallTextLocation = location
             applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
         }
 
@@ -136,6 +149,19 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 }
             }
 
+            if let editingSmallTextLocation {
+                let activeRange = textView.smallTextSourceRanges.first {
+                    NSLocationInRange(editingSmallTextLocation, $0)
+                }
+                let clickedActiveSmallText = location.map { character in
+                    activeRange.map { NSLocationInRange(character, $0) } ?? false
+                } ?? false
+                if !clickedActiveSmallText {
+                    self.editingSmallTextLocation = nil
+                    changed = true
+                }
+            }
+
             if changed {
                 applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
             }
@@ -144,6 +170,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         func leaveMarkdownEditMode() {
             editingBulletLocation = nil
             editingHeadingLocation = nil
+            editingSmallTextLocation = nil
             if let textView {
                 textView.setSelectedRange(NSRange(location: textView.string.utf16.count, length: 0))
             }
@@ -168,6 +195,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             (textView as? CenteredTextView)?.bulletSourceRanges = []
             (textView as? CenteredTextView)?.activeBulletSourceRanges = []
             (textView as? CenteredTextView)?.headingSourceRanges = []
+            (textView as? CenteredTextView)?.smallTextSourceRanges = []
 
             let fullRange = NSRange(location: 0, length: storage.length)
             let paragraph = NSMutableParagraphStyle()
@@ -199,6 +227,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 [.foregroundColor: NSColor.linkColor,
                  .underlineStyle: NSUnderlineStyle.single.rawValue]
             }
+            styleSmallText(in: storage, fontSize: fontSize)
             styleBulletLists(in: storage, fontSize: fontSize)
             styleHorizontalRules(in: storage)
             styleCodeBlocks(in: storage, fontSize: fontSize)
@@ -886,6 +915,47 @@ struct RichMarkdownEditor: NSViewRepresentable {
             }
         }
 
+        private func styleSmallText(in storage: NSTextStorage, fontSize: Double) {
+            guard let textView = textView as? CenteredTextView,
+                  let regex = try? NSRegularExpression(
+                pattern: #"<small>([^\n]*?)</small>"#,
+                options: [.caseInsensitive]
+            ) else { return }
+
+            let range = NSRange(location: 0, length: storage.length)
+            for match in regex.matches(in: storage.string, range: range) {
+                textView.smallTextSourceRanges.append(match.range)
+                if let editingSmallTextLocation,
+                   NSLocationInRange(editingSmallTextLocation, match.range) {
+                    continue
+                }
+                let content = match.range(at: 1)
+                let openingTag = NSRange(
+                    location: match.range.location,
+                    length: content.location - match.range.location
+                )
+                let closingTag = NSRange(
+                    location: NSMaxRange(content),
+                    length: NSMaxRange(match.range) - NSMaxRange(content)
+                )
+
+                storage.enumerateAttribute(.font, in: content) { value, attributeRange, _ in
+                    let font = value as? NSFont ?? NSFont.systemFont(ofSize: fontSize)
+                    storage.addAttribute(
+                        .font,
+                        value: NSFontManager.shared.convert(font, toSize: fontSize * 0.8),
+                        range: attributeRange
+                    )
+                }
+                for tag in [openingTag, closingTag] {
+                    storage.addAttributes([
+                        .font: NSFont.systemFont(ofSize: 0.1),
+                        .foregroundColor: NSColor.clear
+                    ], range: tag)
+                }
+            }
+        }
+
         private struct PendingTablePreview {
             let characterLocation: Int
             let preview: MarkdownTablePreview
@@ -1122,9 +1192,11 @@ private final class CenteredTextView: NSTextView {
     var bulletSourceRanges: [NSRange] = []
     var activeBulletSourceRanges: [NSRange] = []
     var headingSourceRanges: [NSRange] = []
+    var smallTextSourceRanges: [NSRange] = []
     var onCanvasClick: (() -> Void)?
     var onBulletDoubleClick: ((Int) -> Void)?
     var onHeadingDoubleClick: ((Int) -> Void)?
+    var onSmallTextDoubleClick: ((Int) -> Void)?
     var onEditorClick: ((Int?) -> Void)?
     var onExitEditMode: (() -> Void)?
     var onCopyAll: (() -> Void)?
@@ -1192,6 +1264,10 @@ private final class CenteredTextView: NSTextView {
                   event.clickCount == 2,
                   headingSourceRanges.contains(where: { NSLocationInRange(character, $0) }) {
             onHeadingDoubleClick?(character)
+        } else if let character,
+                  event.clickCount == 2,
+                  smallTextSourceRanges.contains(where: { NSLocationInRange(character, $0) }) {
+            onSmallTextDoubleClick?(character)
         } else {
             onEditorClick?(character)
         }
