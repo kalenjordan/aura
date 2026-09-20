@@ -947,6 +947,12 @@ struct RichMarkdownEditor: NSViewRepresentable {
                         range: attributeRange
                     )
                 }
+                storage.enumerateAttribute(.paragraphStyle, in: match.range) { value, attributeRange, _ in
+                    let paragraph = (value as? NSParagraphStyle)?.mutableCopy()
+                        as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                    paragraph.lineSpacing = 2
+                    storage.addAttribute(.paragraphStyle, value: paragraph, range: attributeRange)
+                }
                 for tag in [openingTag, closingTag] {
                     storage.addAttributes([
                         .font: NSFont.systemFont(ofSize: 0.1),
