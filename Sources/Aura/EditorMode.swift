@@ -8,6 +8,14 @@ enum EditorMode: String {
     static let writingFontSize: CGFloat = 20
     static let writingLineHeightMultiple: CGFloat = 1.6
 
+    var alternate: Self {
+        self == .writing ? .markdown : .writing
+    }
+
+    var switchTitle: String {
+        self == .writing ? "Switch to Markdown" : "Switch to Writing"
+    }
+
     var backgroundColor: NSColor {
         self == .writing ? Self.writingBackground : .windowBackgroundColor
     }

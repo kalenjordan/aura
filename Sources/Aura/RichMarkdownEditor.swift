@@ -265,6 +265,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             styleHorizontalRules(in: storage)
             styleCodeBlocks(in: storage, fontSize: fontSize)
             styleTables(in: storage, fontSize: fontSize)
+            styleWritingTitle(in: storage)
             storage.endEditing()
             textView.typingAttributes = bodyAttributes
             installTablePreviews(in: textView)
@@ -272,6 +273,23 @@ struct RichMarkdownEditor: NSViewRepresentable {
             installDecorations(in: textView)
             textView.needsDisplay = true
             textView.window?.invalidateCursorRects(for: textView)
+        }
+
+        private func styleWritingTitle(in storage: NSTextStorage) {
+            guard mode == .writing, storage.length > 0 else { return }
+
+            let source = storage.string as NSString
+            var contentEnd = 0
+            source.getLineStart(nil, end: nil, contentsEnd: &contentEnd, for: NSRange(location: 0, length: 0))
+            let titleRange = NSRange(location: 0, length: contentEnd)
+            let fonts = NSFontManager.shared
+            let bodyFamily = bodyFont.familyName
+            storage.enumerateAttribute(.font, in: titleRange) { value, range, _ in
+                // Keep concealed Markdown markers and specialized preview fonts intact.
+                guard let font = value as? NSFont, font.pointSize > 1, font.familyName == bodyFamily else { return }
+                let largerFont = fonts.convert(font, toSize: 28)
+                storage.addAttribute(.font, value: fonts.convert(largerFont, toHaveTrait: .boldFontMask), range: range)
+            }
         }
 
         private func styleBulletLists(in storage: NSTextStorage) {

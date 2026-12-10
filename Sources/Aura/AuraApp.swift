@@ -11,7 +11,13 @@ struct AuraApp: App {
 
     var body: some Scene {
         Window("Aura", id: "editor") {
-            EditorView(document: document, recentFiles: recentFiles, mode: editorMode, chrome: chrome)
+            EditorView(
+                document: document,
+                recentFiles: recentFiles,
+                mode: editorMode,
+                switchMode: switchEditorMode,
+                chrome: chrome
+            )
                 .onOpenURL { open($0) }
                 .onAppear {
                     guard document.fileURL == nil else { return }
@@ -50,9 +56,7 @@ struct AuraApp: App {
                     .disabled(document.fileURL == nil)
             }
             CommandMenu("Mode") {
-                Button(editorMode == .writing ? "Switch to Markdown Mode" : "Switch to Writing Mode") {
-                    editorMode = editorMode == .writing ? .markdown : .writing
-                }
+                Button("Switch Editor Mode", action: switchEditorMode)
                 .keyboardShortcut("m", modifiers: [.command, .shift])
 
                 Button("Toggle Writing Controls") {
@@ -69,6 +73,10 @@ struct AuraApp: App {
         Settings {
             SettingsView()
         }
+    }
+
+    private func switchEditorMode() {
+        editorMode = editorMode.alternate
     }
 
     private func open(_ url: URL) {
