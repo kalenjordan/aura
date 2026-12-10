@@ -279,16 +279,26 @@ struct RichMarkdownEditor: NSViewRepresentable {
             guard mode == .writing, storage.length > 0 else { return }
 
             let source = storage.string as NSString
-            var contentEnd = 0
-            source.getLineStart(nil, end: nil, contentsEnd: &contentEnd, for: NSRange(location: 0, length: 0))
-            let titleRange = NSRange(location: 0, length: contentEnd)
-            let fonts = NSFontManager.shared
-            let bodyFamily = bodyFont.familyName
+            let firstLine = source.lineRange(for: NSRange(location: 0, length: 0))
+            let titleRange = contentRange(for: firstLine, in: source)
+            guard titleRange.length > 0 else { return }
+
+            let regularFont = bodyFont
+            let titleFont = NSFontManager.shared.convert(regularFont, toSize: EditorMode.writingTitleFontSize)
+            var hasTitle = false
             storage.enumerateAttribute(.font, in: titleRange) { value, range, _ in
                 // Keep concealed Markdown markers and specialized preview fonts intact.
-                guard let font = value as? NSFont, font.pointSize > 1, font.familyName == bodyFamily else { return }
-                let largerFont = fonts.convert(font, toSize: 28)
-                storage.addAttribute(.font, value: fonts.convert(largerFont, toHaveTrait: .boldFontMask), range: range)
+                guard let font = value as? NSFont, font.pointSize > 1,
+                      font.familyName == regularFont.familyName else { return }
+                storage.addAttribute(.font, value: titleFont, range: range)
+                hasTitle = true
+            }
+            if hasTitle,
+               let existing = storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+               let paragraph = existing.mutableCopy() as? NSMutableParagraphStyle {
+                paragraph.lineHeightMultiple = 1
+                paragraph.paragraphSpacing = EditorMode.writingTitleSpacing
+                storage.addAttribute(.paragraphStyle, value: paragraph, range: firstLine)
             }
         }
 

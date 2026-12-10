@@ -5,7 +5,9 @@ enum EditorMode: String {
     case writing
     case markdown
 
-    static let writingFontSize: CGFloat = 20
+    static let writingFontSize: CGFloat = 22
+    static let writingTitleFontSize: CGFloat = 35
+    static let writingTitleSpacing: CGFloat = 16
     static let writingLineHeightMultiple: CGFloat = 1.6
 
     var alternate: Self {
