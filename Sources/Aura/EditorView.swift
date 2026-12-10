@@ -5,6 +5,7 @@ struct EditorView: View {
     @ObservedObject var document: MarkdownDocument
     @ObservedObject var recentFiles: RecentFiles
     let mode: EditorMode
+    let switchMode: () -> Void
     let chrome: WritingWindowChrome
     @AppStorage("editorFontSize") private var fontSize = 16.0
 
@@ -38,6 +39,8 @@ struct EditorView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button(mode.switchTitle, action: switchMode)
+                        Divider()
                         Button("Clean Up Newlines", systemImage: "text.badge.checkmark") {
                             cleanUpNewlines()
                         }
