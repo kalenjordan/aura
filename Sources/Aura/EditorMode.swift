@@ -35,7 +35,7 @@ enum EditorMode: String {
     private static let writingText = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.91, green: 0.88, blue: 0.84, alpha: 1)
-            : NSColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1)
+            : NSColor(srgbRed: 80 / 255, green: 80 / 255, blue: 80 / 255, alpha: 1)
     }
 }
 
