@@ -4,15 +4,17 @@ import SwiftUI
 struct RichMarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     let fontSize: Double
+    let mode: EditorMode
     let onCopyAll: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
+        Coordinator(text: $text, mode: mode, markdownFontSize: fontSize)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = EditorScrollView()
         let textView = CenteredTextView()
+        textView.mode = mode
 
         textView.delegate = context.coordinator
         textView.isRichText = false
@@ -32,6 +34,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         textView.insertionPointColor = .controlAccentColor
 
         scrollView.documentView = textView
+        scrollView.automaticallyAdjustsContentInsets = mode == .markdown
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
@@ -56,12 +59,20 @@ struct RichMarkdownEditor: NSViewRepresentable {
             coordinator?.leaveMarkdownEditMode()
         }
         textView.onCopyAll = onCopyAll
-        context.coordinator.applyStyles(fontSize: fontSize)
+        context.coordinator.applyStyles()
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView else { return }
+        guard let textView = scrollView.documentView as? CenteredTextView else { return }
+        let modeChanged = textView.mode != mode
+        if modeChanged {
+            scrollView.automaticallyAdjustsContentInsets = mode == .markdown
+            if mode == .writing { scrollView.contentInsets = NSEdgeInsets() }
+        }
+        textView.mode = mode
+        context.coordinator.mode = mode
+        context.coordinator.markdownFontSize = fontSize
         if textView.string != text {
             let selection = textView.selectedRange()
             textView.string = text
@@ -70,7 +81,10 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 length: 0
             ))
         }
-        context.coordinator.applyStyles(fontSize: fontSize)
+        context.coordinator.applyStyles()
+        if modeChanged, textView.window?.firstResponder === textView {
+            textView.scrollRangeToVisible(textView.selectedRange())
+        }
     }
 
     @MainActor
@@ -85,39 +99,63 @@ struct RichMarkdownEditor: NSViewRepresentable {
         private var editingHeadingLocation: Int?
         private var editingSmallTextLocation: Int?
 
-        init(text: Binding<String>) {
+        var mode: EditorMode
+        var markdownFontSize: Double
+
+        init(text: Binding<String>, mode: EditorMode, markdownFontSize: Double) {
             _text = text
+            self.mode = mode
+            self.markdownFontSize = markdownFontSize
+        }
+
+        private var fontSize: Double {
+            mode == .writing ? EditorMode.writingFontSize : markdownFontSize
+        }
+
+        private var bodyFont: NSFont {
+            if mode == .writing, let georgia = NSFont(name: "Georgia", size: fontSize) {
+                return georgia
+            }
+            return NSFont.systemFont(ofSize: fontSize)
+        }
+
+        private func bodyParagraph() -> NSMutableParagraphStyle {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineHeightMultiple = mode == .writing ? EditorMode.writingLineHeightMultiple : 1
+            paragraph.lineSpacing = mode == .writing ? 0 : 2
+            paragraph.paragraphSpacing = mode == .writing ? 6 : 3
+            return paragraph
         }
 
         func textDidChange(_ notification: Notification) {
             guard !isStyling, let textView else { return }
             text = textView.string
-            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+            applyStyles()
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+            applyStyles()
         }
 
         func enterBulletEditMode(at location: Int) {
             editingBulletLocation = location
             editingHeadingLocation = nil
             editingSmallTextLocation = nil
-            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+            applyStyles()
         }
 
         func enterHeadingEditMode(at location: Int) {
             editingBulletLocation = nil
             editingHeadingLocation = location
             editingSmallTextLocation = nil
-            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+            applyStyles()
         }
 
         func enterSmallTextEditMode(at location: Int) {
             editingBulletLocation = nil
             editingHeadingLocation = nil
             editingSmallTextLocation = location
-            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+            applyStyles()
         }
 
         func handleEditorClick(at location: Int?) {
@@ -161,7 +199,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             }
 
             if changed {
-                applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+                applyStyles()
             }
         }
 
@@ -172,10 +210,10 @@ struct RichMarkdownEditor: NSViewRepresentable {
             if let textView {
                 textView.setSelectedRange(NSRange(location: textView.string.utf16.count, length: 0))
             }
-            applyStyles(fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16))
+            applyStyles()
         }
 
-        func applyStyles(fontSize: Double) {
+        func applyStyles() {
             guard let textView, let storage = textView.textStorage, !isStyling else { return }
             isStyling = true
             defer { isStyling = false }
@@ -196,41 +234,39 @@ struct RichMarkdownEditor: NSViewRepresentable {
             (textView as? CenteredTextView)?.smallTextSourceRanges = []
 
             let fullRange = NSRange(location: 0, length: storage.length)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 6
-            paragraph.paragraphSpacing = 8
-            let bodyFont = NSFont.systemFont(ofSize: fontSize)
+            let bodyAttributes: [NSAttributedString.Key: Any] = [
+                .font: bodyFont,
+                .foregroundColor: mode.textColor,
+                .paragraphStyle: bodyParagraph()
+            ]
 
             storage.beginEditing()
-            storage.setAttributes([
-                .font: bodyFont,
-                .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: paragraph
-            ], range: fullRange)
+            storage.setAttributes(bodyAttributes, range: fullRange)
 
             styleHeadings(in: storage, fontSize: fontSize)
             stylePattern(#"(?m)^\s*(>)[ \t]+.*$"#, in: storage) { match in
                 [.foregroundColor: NSColor.secondaryLabelColor,
                  .font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)]
             }
-            styleStrongEmphasis(in: storage, fontSize: fontSize)
+            styleStrongEmphasis(in: storage)
             stylePattern(#"(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)"#, in: storage) { _ in
                 [.font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)]
             }
             stylePattern(#"`([^`\n]+)`"#, in: storage) { _ in
                 [.font: NSFont.monospacedSystemFont(ofSize: fontSize - 1, weight: .regular),
-                 .foregroundColor: NSColor.labelColor]
+                 .foregroundColor: mode.textColor]
             }
             stylePattern(#"\[([^\]]+)\]\(([^)]+)\)"#, in: storage) { _ in
                 [.foregroundColor: NSColor.linkColor,
                  .underlineStyle: NSUnderlineStyle.single.rawValue]
             }
             styleSmallText(in: storage, fontSize: fontSize)
-            styleBulletLists(in: storage, fontSize: fontSize)
+            styleBulletLists(in: storage)
             styleHorizontalRules(in: storage)
             styleCodeBlocks(in: storage, fontSize: fontSize)
             styleTables(in: storage, fontSize: fontSize)
             storage.endEditing()
+            textView.typingAttributes = bodyAttributes
             installTablePreviews(in: textView)
             installCodePreviews(in: textView)
             installDecorations(in: textView)
@@ -238,7 +274,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             textView.window?.invalidateCursorRects(for: textView)
         }
 
-        private func styleBulletLists(in storage: NSTextStorage, fontSize: Double) {
+        private func styleBulletLists(in storage: NSTextStorage) {
             guard let textView = textView as? CenteredTextView,
                   let regex = try? NSRegularExpression(
                     pattern: #"(?m)^([ \t]*)([-+*]|\d+\.)([ \t]+)(?=\S)"#
@@ -299,10 +335,9 @@ struct RichMarkdownEditor: NSViewRepresentable {
                     NSLocationInRange(match.range.location, $0)
                 } ?? false
 
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.lineSpacing = 6
-                paragraph.paragraphSpacingBefore = continuesPrevious ? 0 : 12
-                paragraph.paragraphSpacing = continuesNext ? 10 : 14
+                let paragraph = bodyParagraph()
+                paragraph.paragraphSpacingBefore = continuesPrevious ? 0 : 6
+                paragraph.paragraphSpacing = continuesNext ? 2 : 6
                 paragraph.firstLineHeadIndent = isEditing ? 0 : CGFloat(level * 18 + 32)
                 paragraph.headIndent = paragraph.firstLineHeadIndent
                 storage.addAttribute(.paragraphStyle, value: paragraph, range: content)
@@ -311,8 +346,8 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 if isEditing {
                     textView.activeBulletSourceRanges.append(content)
                     storage.addAttributes([
-                        .foregroundColor: NSColor.labelColor,
-                        .font: NSFont.systemFont(ofSize: fontSize)
+                        .foregroundColor: mode.textColor,
+                        .font: bodyFont
                     ], range: NSUnionRange(match.range(at: 2), match.range(at: 3)))
                     continue
                 }
@@ -517,9 +552,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
                     guard let self, let textView = self.textView else { return }
                     textView.window?.makeFirstResponder(textView)
                     textView.setSelectedRange(NSRange(location: contentStart, length: 0))
-                    self.applyStyles(
-                        fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16)
-                    )
+                    self.applyStyles()
                 }
 
                 storage.addAttributes([
@@ -664,9 +697,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 guard let self, let textView = self.textView else { return }
                 textView.window?.makeFirstResponder(textView)
                 textView.setSelectedRange(NSRange(location: tableRange.location, length: 0))
-                self.applyStyles(
-                    fontSize: UserDefaults.standard.double(forKey: "editorFontSize").nonzero(or: 16)
-                )
+                self.applyStyles()
             }
 
             storage.addAttributes([
@@ -811,30 +842,27 @@ struct RichMarkdownEditor: NSViewRepresentable {
                 let source = storage.string as NSString
                 if let editingHeadingLocation,
                    NSLocationInRange(editingHeadingLocation, match.range) {
-                    let bodyParagraph = NSMutableParagraphStyle()
-                    bodyParagraph.lineSpacing = 6
-                    bodyParagraph.paragraphSpacing = 6
                     return [
-                        .font: NSFont.systemFont(ofSize: fontSize),
-                        .foregroundColor: NSColor.labelColor,
-                        .paragraphStyle: bodyParagraph
+                        .font: bodyFont,
+                        .foregroundColor: mode.textColor,
+                        .paragraphStyle: bodyParagraph()
                     ]
                 }
                 let level = source.substring(with: match.range(at: 1)).count
                 let sizes: [Double] = [25.6, 21.6, 19, 18, 17, 16]
                 let size = max(fontSize, sizes[level - 1])
-                let style = NSMutableParagraphStyle()
-                style.paragraphSpacingBefore = level <= 2 ? 18 : 12
+                let style = bodyParagraph()
+                style.paragraphSpacingBefore = mode == .writing ? 0 : 6
                 let followingText = source.substring(from: NSMaxRange(match.range))
                 let isFollowedByH2 = level == 1 && followingText.range(
                     of: #"^\r?\n(?:[ \t]*\r?\n)?##[ \t]+"#,
                     options: .regularExpression
                 ) != nil
                 style.paragraphSpacing = level == 1
-                    ? (isFollowedByH2 ? 8 : 22)
-                    : level == 2 ? 22 : level == 3 ? 14 : 8
+                    ? (isFollowedByH2 ? 4 : 8)
+                    : level == 2 ? 8 : 4
                 return [
-                    .font: NSFont.systemFont(
+                    .font: mode == .writing ? bodyFont : NSFont.systemFont(
                         ofSize: size,
                         weight: level <= 2 ? .bold : .semibold
                     ),
@@ -860,7 +888,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
                         .font: NSFont.systemFont(ofSize: 0.1),
                         .foregroundColor: NSColor.clear
                     ], range: match.range)
-                    if level == 2 {
+                    if level == 2, mode == .markdown {
                         pendingDecorations.append(PendingDecoration(
                             characterLocation: match.range.location,
                             view: MarkdownDecorationView(kind: .headingRule)
@@ -882,7 +910,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
             }
         }
 
-        private func styleStrongEmphasis(in storage: NSTextStorage, fontSize: Double) {
+        private func styleStrongEmphasis(in storage: NSTextStorage) {
             guard let regex = try? NSRegularExpression(pattern: #"(\*\*|__)(.+?)\1"#) else {
                 return
             }
@@ -898,7 +926,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
 
                 storage.addAttribute(
                     .font,
-                    value: NSFont.boldSystemFont(ofSize: fontSize),
+                    value: NSFontManager.shared.convert(bodyFont, toHaveTrait: .boldFontMask),
                     range: content
                 )
                 for marker in [openingMarker, closingMarker] {
@@ -1186,10 +1214,21 @@ private final class MarkdownTablePreview: NSView {
     }
 }
 
+private final class EditorScrollView: NSScrollView {
+    override func tile() {
+        super.tile()
+        (documentView as? CenteredTextView)?.updateInsets()
+    }
+}
+
 private final class CenteredTextView: NSTextView {
+    var mode = EditorMode.markdown {
+        didSet {
+            if mode != oldValue { updateInsets() }
+        }
+    }
     private let minimumHorizontalInset: CGFloat = 44
     private let maximumContentWidth: CGFloat = 680
-    private let verticalInset: CGFloat = 44
     var bulletSourceRanges: [NSRange] = []
     var activeBulletSourceRanges: [NSRange] = []
     var headingSourceRanges: [NSRange] = []
@@ -1206,11 +1245,19 @@ private final class CenteredTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        textContainerInset = NSSize(
-            width: max(minimumHorizontalInset, (newSize.width - maximumContentWidth) / 2),
-            height: verticalInset
+        updateInsets()
+    }
+
+    func updateInsets() {
+        let viewportHeight = enclosingScrollView?.contentSize.height ?? 0
+        // Account for the extra leading before the first line of text.
+        let writingLeading = EditorMode.writingFontSize * (EditorMode.writingLineHeightMultiple - 1)
+        let inset = NSSize(
+            width: max(minimumHorizontalInset, (bounds.width - maximumContentWidth) / 2),
+            height: mode == .writing ? max(0, viewportHeight * 0.27 - writingLeading) : 20
         )
-        needsDisplay = true
+        guard textContainerInset != inset else { return }
+        textContainerInset = inset
         window?.invalidateCursorRects(for: self)
     }
 
@@ -1436,8 +1483,4 @@ private extension MarkdownDecorationView.Kind {
         if case .headingRule = self { return true }
         return false
     }
-}
-
-private extension Double {
-    func nonzero(or fallback: Double) -> Double { self == 0 ? fallback : self }
 }
