@@ -26,7 +26,6 @@ struct RichMarkdownEditor: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainerInset = NSSize(width: 52, height: 76)
         textView.string = text
         textView.backgroundColor = .clear
         textView.drawsBackground = false
@@ -35,8 +34,7 @@ struct RichMarkdownEditor: NSViewRepresentable {
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.backgroundColor = .auraPageShellColor
-        scrollView.drawsBackground = true
+        scrollView.drawsBackground = false
 
         context.coordinator.textView = textView
         textView.onCanvasClick = { [weak coordinator = context.coordinator] in
@@ -840,9 +838,6 @@ struct RichMarkdownEditor: NSViewRepresentable {
                         ofSize: size,
                         weight: level <= 2 ? .bold : .semibold
                     ),
-                    .foregroundColor: level <= 3
-                        ? NSColor.labelColor.withAlphaComponent(0.68)
-                        : NSColor.labelColor,
                     .paragraphStyle: style
                 ]
             }
@@ -1192,9 +1187,9 @@ private final class MarkdownTablePreview: NSView {
 }
 
 private final class CenteredTextView: NSTextView {
-    private let pageContentInset: CGFloat = 52
-    private let maximumContentWidth: CGFloat = 700
-    private let pageVerticalMargin: CGFloat = 24
+    private let minimumHorizontalInset: CGFloat = 44
+    private let maximumContentWidth: CGFloat = 680
+    private let verticalInset: CGFloat = 44
     var bulletSourceRanges: [NSRange] = []
     var activeBulletSourceRanges: [NSRange] = []
     var headingSourceRanges: [NSRange] = []
@@ -1212,45 +1207,16 @@ private final class CenteredTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         textContainerInset = NSSize(
-            width: max(pageContentInset, (newSize.width - maximumContentWidth) / 2),
-            height: pageVerticalMargin + pageContentInset
+            width: max(minimumHorizontalInset, (newSize.width - maximumContentWidth) / 2),
+            height: verticalInset
         )
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.auraPageShellColor.setFill()
-        dirtyRect.fill()
-
-        let pageRect = currentPageRect
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.10)
-        shadow.shadowBlurRadius = 10
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.set()
-        NSColor.textBackgroundColor.setFill()
-        let pagePath = NSBezierPath(roundedRect: pageRect, xRadius: 2.5, yRadius: 2.5)
-        pagePath.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        NSGraphicsContext.saveGraphicsState()
-        pagePath.addClip()
-        NSColor(patternImage: Self.paperTexture).setFill()
-        pageRect.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        NSColor.separatorColor.withAlphaComponent(0.55).setStroke()
-        pagePath.lineWidth = 0.5
-        pagePath.stroke()
-        super.draw(dirtyRect)
-    }
-
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard currentPageRect.contains(point) else {
+        guard writingArea.contains(point) else {
             isCanvasFocused = true
             let location = min(selectedRange().location, string.utf16.count)
             setSelectedRange(NSRange(location: location, length: 0))
@@ -1305,7 +1271,7 @@ private final class CenteredTextView: NSTextView {
 
     private func updateCursor(for event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if currentPageRect.contains(point) {
+        if writingArea.contains(point) {
             NSCursor.iBeam.set()
         } else {
             NSCursor.arrow.set()
@@ -1369,19 +1335,8 @@ private final class CenteredTextView: NSTextView {
         needsDisplay = true
     }
 
-    private var currentPageRect: NSRect {
-        let pageWidth = min(bounds.width, maximumContentWidth + pageContentInset * 2)
-        var contentHeight: CGFloat = 0
-        if let layoutManager, let textContainer {
-            layoutManager.ensureLayout(for: textContainer)
-            contentHeight = layoutManager.usedRect(for: textContainer).height
-        }
-        return NSRect(
-            x: (bounds.width - pageWidth) / 2,
-            y: bounds.minY + pageVerticalMargin,
-            width: pageWidth,
-            height: max(pageContentInset * 2 + contentHeight, pageContentInset * 2 + 20)
-        )
+    private var writingArea: NSRect {
+        bounds.insetBy(dx: textContainerInset.width - 24, dy: 0)
     }
 
     private func character(at point: NSPoint) -> Int? {
@@ -1403,25 +1358,6 @@ private final class CenteredTextView: NSTextView {
         guard usedLine.contains(containerPoint) else { return nil }
         return layoutManager.characterIndexForGlyph(at: glyph)
     }
-
-    private static let paperTexture = NSImage(
-        size: NSSize(width: 36, height: 36),
-        flipped: false
-    ) { _ in
-        NSColor(calibratedWhite: 0.45, alpha: 0.018).setFill()
-        [
-            NSPoint(x: 4, y: 7),
-            NSPoint(x: 17, y: 3),
-            NSPoint(x: 29, y: 12),
-            NSPoint(x: 9, y: 24),
-            NSPoint(x: 24, y: 30),
-            NSPoint(x: 34, y: 22)
-        ].forEach { point in
-            NSRect(x: point.x, y: point.y, width: 0.5, height: 0.5).fill()
-        }
-        return true
-    }
-
 }
 
 private final class MarkdownDecorationView: NSView {
@@ -1504,12 +1440,4 @@ private extension MarkdownDecorationView.Kind {
 
 private extension Double {
     func nonzero(or fallback: Double) -> Double { self == 0 ? fallback : self }
-}
-
-private extension NSColor {
-    static let auraPageShellColor = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(calibratedWhite: 0.11, alpha: 1)
-            : NSColor(calibratedWhite: 0.955, alpha: 1)
-    }
 }

@@ -5,68 +5,23 @@ struct EditorView: View {
     @ObservedObject var document: MarkdownDocument
     @ObservedObject var recentFiles: RecentFiles
     @AppStorage("editorFontSize") private var fontSize = 16.0
-    @State private var didCopyMarkdown = false
-    @State private var isToolbarHovered = false
 
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                ZStack {
-                    HStack {
-                        Spacer()
-
-                        Button {
-                            cleanUpNewlines()
-                        } label: {
-                            Label("Clean Up Newlines", systemImage: "text.badge.checkmark")
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(isToolbarHovered ? 1 : 0)
-                        .allowsHitTesting(isToolbarHovered)
-                        .help("Remove blank lines outside code blocks")
-
-                        Button {
-                            copyMarkdown()
-                        } label: {
-                            Label(
-                                didCopyMarkdown ? "Copied" : "Copy Markdown",
-                                systemImage: didCopyMarkdown ? "checkmark" : "doc.on.doc"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(didCopyMarkdown ? .secondary : .primary)
-                        .opacity(isToolbarHovered || didCopyMarkdown ? 1 : 0)
-                        .allowsHitTesting(isToolbarHovered || didCopyMarkdown)
-                        .help("Copy all Markdown")
-
-                        Text(wordCountLabel)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 14)
-                    }
-
-                    HStack(spacing: 8) {
-                        RepositoryFaviconView(fileURL: document.fileURL, size: 18)
-                        Text(displayName)
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: 520)
-                    .help(document.fileURL?.path ?? "Unsaved file")
-                }
-                .padding(.horizontal, 18)
-                .frame(height: 38)
-                .onHover { isToolbarHovered = $0 }
-
-                Divider()
-
                 RichMarkdownEditor(
                     text: $document.text,
                     fontSize: fontSize,
                     onCopyAll: copyMarkdown
                 )
-                    .background(Color(nsColor: .textBackgroundColor))
+                .frame(maxHeight: .infinity)
+
+                Text(wordCountLabel)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
             }
 
             if recentFiles.isPalettePresented {
@@ -83,9 +38,24 @@ struct EditorView: View {
                     .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
             }
         }
-            .ignoresSafeArea(.container, edges: .top)
             .frame(minWidth: 640, minHeight: 520)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(Color(nsColor: .windowBackgroundColor))
+            .navigationTitle(displayName)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Clean Up Newlines", systemImage: "text.badge.checkmark") {
+                            cleanUpNewlines()
+                        }
+                        Button("Copy Markdown", systemImage: "doc.on.doc") {
+                            copyMarkdown()
+                        }
+                    } label: {
+                        Label("Editor Actions", systemImage: "ellipsis.circle")
+                    }
+                    .help("Editor Actions")
+                }
+            }
             .onAppear {
                 recentFiles.activeURL = document.fileURL
                 recentFiles.openAction = { url in
@@ -112,12 +82,6 @@ struct EditorView: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(document.text, forType: .string)
-        didCopyMarkdown = true
-
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.5))
-            didCopyMarkdown = false
-        }
     }
 
     private func cleanUpNewlines() {

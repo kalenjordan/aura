@@ -27,7 +27,8 @@ struct AuraApp: App {
                     }
                 }
         }
-        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 920, height: 720)
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New") { document.newFile() }
