@@ -4,25 +4,18 @@ import AppKit
 struct EditorView: View {
     @ObservedObject var document: MarkdownDocument
     @ObservedObject var recentFiles: RecentFiles
+    let mode: EditorMode
+    let chrome: WritingWindowChrome
     @AppStorage("editorFontSize") private var fontSize = 16.0
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                RichMarkdownEditor(
-                    text: $document.text,
-                    fontSize: fontSize,
-                    onCopyAll: copyMarkdown
-                )
-                .frame(maxHeight: .infinity)
-
-                Text(wordCountLabel)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
-            }
+            RichMarkdownEditor(
+                text: $document.text,
+                fontSize: fontSize,
+                mode: mode,
+                onCopyAll: copyMarkdown
+            )
 
             if recentFiles.isPalettePresented {
                 Color.black.opacity(0.001)
@@ -39,8 +32,9 @@ struct EditorView: View {
             }
         }
             .frame(minWidth: 640, minHeight: 520)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .navigationTitle(displayName)
+            .background(Color(nsColor: mode.backgroundColor))
+            .background(WritingChromeHost(chrome: chrome, mode: mode, title: displayName))
+            .ignoresSafeArea(.container, edges: mode == .writing ? .top : [])
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -67,11 +61,6 @@ struct EditorView: View {
                 recentFiles.activeURL = newURL
                 recentFiles.record(newURL)
             }
-    }
-
-    private var wordCountLabel: String {
-        let count = document.text.split { $0.isWhitespace || $0.isNewline }.count
-        return "\(count) \(count == 1 ? "word" : "words")"
     }
 
     private var displayName: String {

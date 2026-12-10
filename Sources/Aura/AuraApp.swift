@@ -4,12 +4,14 @@ import UniformTypeIdentifiers
 @main
 struct AuraApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("editorMode") private var editorMode = EditorMode.writing
+    @StateObject private var chrome = WritingWindowChrome()
     @StateObject private var document = MarkdownDocument()
     @StateObject private var recentFiles = RecentFiles()
 
     var body: some Scene {
         Window("Aura", id: "editor") {
-            EditorView(document: document, recentFiles: recentFiles)
+            EditorView(document: document, recentFiles: recentFiles, mode: editorMode, chrome: chrome)
                 .onOpenURL { open($0) }
                 .onAppear {
                     guard document.fileURL == nil else { return }
@@ -46,6 +48,18 @@ struct AuraApp: App {
                 Button("Close File") { document.closeFile() }
                     .keyboardShortcut("w", modifiers: .command)
                     .disabled(document.fileURL == nil)
+            }
+            CommandMenu("Mode") {
+                Button(editorMode == .writing ? "Switch to Markdown Mode" : "Switch to Writing Mode") {
+                    editorMode = editorMode == .writing ? .markdown : .writing
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+
+                Button("Toggle Writing Controls") {
+                    chrome.toggleKeyboardReveal()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(editorMode != .writing)
             }
             TextEditingCommands()
             TextFormattingCommands()
